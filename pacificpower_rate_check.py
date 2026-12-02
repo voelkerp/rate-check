@@ -55,6 +55,11 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def log(message: str) -> None:
+    """Print a message prefixed with the current UTC date and time."""
+    print(f"{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} {message}", flush=True)
+
+
 def days_since(iso_date: str | None) -> int | None:
     return (date.today() - date.fromisoformat(iso_date)).days if iso_date else None
 
@@ -65,7 +70,7 @@ def head_validators() -> dict | None:
         r = requests.head(URL, timeout=30, headers=HEADERS, allow_redirects=True)
         r.raise_for_status()
     except Exception as e:
-        print(f"HEAD request failed ({e}); will do a full download instead.")
+        log(f"HEAD request failed ({e}); will do a full download instead.")
         return None
     v = {"etag": r.headers.get("ETag"), "last_modified": r.headers.get("Last-Modified")}
     return v if (v["etag"] or v["last_modified"]) else None
@@ -112,14 +117,14 @@ def send_ntfy(title: str, message: str, topic: str) -> bool:
         r.raise_for_status()
         return True
     except Exception as e:
-        print(f"Could not send ntfy notification: {e}")
+        log(f"Could not send ntfy notification: {e}")
         return False
 
 
 def alert_transient(title: str, message: str, topic: str | None) -> None:
     """Print, and best-effort push. Not retried (used for 'check FAILED' alerts,
     which naturally repeat on the next run if the problem persists)."""
-    print(f"{title}: {message}")
+    log(f"{title}: {message}")
     if topic:
         send_ntfy(title, message, topic)
 
@@ -130,17 +135,17 @@ def deliver_pending(state: dict, topic: str | None, retry: bool = True) -> None:
     if not pending:
         return
     if not topic:
-        print("A notification is pending but no ntfy topic is configured; keeping it.")
+        log("A notification is pending but no ntfy topic is configured; keeping it.")
         return
     if retry:
-        print(f"Retrying undelivered notification from {pending.get('created_at')}...")
+        log(f"Retrying undelivered notification from {pending.get('created_at')}...")
     if send_ntfy(pending["title"], pending["message"], topic):
         state.pop("pending_notification", None)
         state["last_notification_at"] = utcnow()
         save(state)
-        print("Notification delivered.")
+        log("Notification delivered.")
     else:
-        print("Notification not delivered; will retry on the next run.")
+        log("Notification not delivered; will retry on the next run.")
 
 
 def save(state: dict) -> None:
@@ -165,7 +170,7 @@ def main() -> int:
     # Step 1: not due yet -> do nothing more.
     age = days_since(state.get("last_checked_date"))
     if not force and age is not None and age < CHECK_INTERVAL_DAYS:
-        print(f"{today}: Last checked {age} day(s) ago; next check in {CHECK_INTERVAL_DAYS - age} day(s).")
+        log(f"Last checked {age} day(s) ago; next check in {CHECK_INTERVAL_DAYS - age} day(s).")
         return 0
 
     # Step 2: cheap HEAD check. Skip the download if the PDF hasn't changed.
@@ -174,7 +179,7 @@ def main() -> int:
     if not force and not full_refresh_due and state.get("rate_cents_per_kwh") is not None:
         v = head_validators()
         if v and v == {"etag": state.get("etag"), "last_modified": state.get("last_modified")}:
-            print("PDF unchanged (headers match); skipping download.")
+            log("PDF unchanged (headers match); skipping download.")
             state["last_checked_date"] = today
             save(state)
             return 0
@@ -201,7 +206,7 @@ def main() -> int:
         title = "Pacific Power residential rate"
         message = (f"{current['rate_cents_per_kwh']} ¢/kWh (was {old}), "
                    f"in effect as of {current['effective_date']}")
-        print(f"{title}: {message}")
+        log(f"{title}: {message}")
         if topic:
             # Store first, so a crash or failed send can't lose the alert.
             # A newer change replaces any older undelivered one.
@@ -210,7 +215,7 @@ def main() -> int:
             save(state)
             deliver_pending(state, topic, retry=False)
     else:
-        print(f"No change: {current['rate_cents_per_kwh']} ¢/kWh ({current['effective_date']})")
+        log(f"No change: {current['rate_cents_per_kwh']} ¢/kWh ({current['effective_date']})")
 
     save(state)
     return 0
